@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Party Isles · Asset viewer</title>
+    <style>
+      html, body { margin: 0; height: 100%; font: 13px system-ui, sans-serif; background: #1b1f27; color: #eee; }
+      #wrap { display: flex; height: 100%; }
+      #side { width: 260px; overflow: auto; padding: 8px; box-sizing: border-box; background: #14171d; }
+      #side button.item { display: block; width: 100%; text-align: left; background: none; color: #ddd; border: 0; padding: 3px 6px; cursor: pointer; }
+      #side button.item.sel { background: #2f8cf0; color: #fff; }
+      #view { flex: 1; position: relative; }
+      #info { position: absolute; left: 8px; top: 8px; background: rgba(0,0,0,.6); padding: 8px; border-radius: 6px; white-space: pre; pointer-events: auto; }
+      .row { margin: 6px 0; }
+    </style>
+  </head>
+  <body>
+    <div id="wrap">
+      <div id="side"></div>
+      <div id="view"><div id="info"></div></div>
+    </div>
+    <script type="module" src="/src/debug/AssetViewer.ts"></script>
+  </body>
+</html>

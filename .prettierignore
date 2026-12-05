@@ -1,0 +1,6 @@
+assets-src
+public/models
+src/assets/manifest.gen.ts
+docs
+node_modules
+dist

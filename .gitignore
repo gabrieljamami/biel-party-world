@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+*.tsbuildinfo
+.vite/
+
+# Test coverage
+coverage/
+
+# Generated reports (npm run sim)
+sim-report.json
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Claude Code: keep shared settings, skills and statusline; ignore local/personal files
+.claude/settings.local.json
+.claude/statusline.log
+transcript.txt
+
+# Playwright MCP screenshots and console logs
+.playwright-mcp/
+
+# Editors / IDEs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.suo
+*.sln
+*.ntvs*
+*.njsproj
+
+# OS files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Blender backup files (assets-src)
+*.blend1
+*.blend2
