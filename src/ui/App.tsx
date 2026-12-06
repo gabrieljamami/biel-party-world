@@ -112,6 +112,9 @@ function Setup() {
   const s = store.setup.value;
   void store.keysVersion.value;
   if (!s) return null;
+  const net = store.net.value;
+  const guest = net?.role === 'guest';
+  const mine = (slot: { peer?: string }) => !!net && slot.peer === (guest ? net.myId : undefined);
   // rows: one per slot, then players / rounds / bonus / start / back (see SetupState.setupRows)
   const R = { players: s.count, rounds: s.count + 1, bonus: s.count + 2, start: s.count + 3, back: s.count + 4 };
   const rowCls = (r: number) => `setup-row${s.row === r ? ' sel' : ''}`;
@@ -119,7 +122,7 @@ function Setup() {
   const dirs = (l: 0 | 1) => (['up', 'left', 'down', 'right'] as const).map((a) => actionKey(l, a)).join('');
   return (
     <div class={`panel setup${s.count > 4 ? ' many' : ''}`}>
-      <h1>Montar a festa</h1>
+      <h1>{s.freePlay ? 'Modo minijogos' : 'Montar a festa'}</h1>
       <div class="slots">
         {s.slots.slice(0, s.count).map((slot, i) => {
           const look = PLAYER_LOOKS[slot.color];
@@ -127,6 +130,7 @@ function Setup() {
             <div class={`slot${s.row === i ? ' sel' : ''}`} style={{ borderColor: look.ui }} key={i}>
               <div class="slot-head" style={{ background: look.ui }}>
                 J{i + 1}
+                {guest && mine(slot) && ' · você'}
               </div>
               <Portrait color={slot.color} character={slot.character} size={s.count > 4 ? 56 : 72} />
               <NameField i={i} name={slot.name} />
@@ -158,22 +162,34 @@ function Setup() {
         <span>Jogadores</span>
         <b>◀ {s.count} ▶</b>
       </div>
-      <div class={rowCls(R.rounds)} onClick={() => act('setupCycle', R.rounds, 1)}>
-        <span>Rodadas</span>
-        <b>◀ {s.rounds} ▶</b>
-      </div>
-      <div class={rowCls(R.bonus)} onClick={() => act('setupCycle', R.bonus, 1)}>
-        <span>Estrelas bônus</span>
-        <b>{s.bonusStars ? 'Sim' : 'Não'}</b>
-      </div>
-      <div class="setup-buttons">
-        <button class={`big-btn back${s.row === R.back ? ' sel' : ''}`} onClick={() => act('setupBack')}>
-          ◀ Voltar
-        </button>
-        <button class={`big-btn${s.row === R.start ? ' sel' : ''}`} onClick={() => act('setupStart')}>
-          Começar a festa!
-        </button>
-      </div>
+      {!s.freePlay && (
+        <>
+          <div class={rowCls(R.rounds)} onClick={() => act('setupCycle', R.rounds, 1)}>
+            <span>Rodadas</span>
+            <b>◀ {s.rounds} ▶</b>
+          </div>
+          <div class={rowCls(R.bonus)} onClick={() => act('setupCycle', R.bonus, 1)}>
+            <span>Estrelas bônus</span>
+            <b>{s.bonusStars ? 'Sim' : 'Não'}</b>
+          </div>
+        </>
+      )}
+      {guest ? (
+        <div class="help guest-help">
+          Você está na sala {net.code}. A: entrar na festa (de novo: trocar personagem) · ↑↓: personagem · ←→: cor · B: sair do card · C: digitar nome · Esc: sair da
+          sala · Quem criou a sala começa a festa.
+        </div>
+      ) : (
+        <div class="setup-buttons">
+          <button class={`big-btn back${s.row === R.back ? ' sel' : ''}`} onClick={() => act('setupBack')}>
+            ◀ Voltar
+          </button>
+          <button class={`big-btn${s.row === R.start ? ' sel' : ''}`} onClick={() => act('setupStart')}>
+            {s.freePlay ? 'Escolher minijogo!' : 'Começar a festa!'}
+          </button>
+        </div>
+      )}
+      {!guest && <NetRoomPanel />}
       <div class="help">
         {s.message} · Mover: {dirs(0)} / {dirs(1)} / analógico · A: {k('a')} / A do controle · B: {k('b')} / B do controle (sair) · C (digitar nome): {k('c')} / X do controle · {actionKey(0, 'pause')}: voltar · Clique no nome para digitar · Até 6 humanos (2 teclados + 4 controles)
       </div>
@@ -378,14 +394,14 @@ function MenuView({ m }: { m: Menu }) {
   const isTitle = store.screen.value === 'title' && !store.optionsOpen.value;
   const isOptions = store.optionsOpen.value;
   return (
-    <div class={`menu ${style}${isTitle ? ' title-menu' : ''}${isOptions ? ' options' : ''}${store.paused.value ? ' paused' : ''}`}>
+    <div class={`menu ${style}${m.columns ? ' grid' : ''}${isTitle ? ' title-menu' : ''}${isOptions ? ' options' : ''}${store.paused.value ? ' paused' : ''}`}>
       {(m.title || who) && (
         <div class="menu-title" style={who ? { background: PLAYER_LOOKS[who.color].ui } : {}}>
           {m.title}
         </div>
       )}
       {m.text && <div class="menu-text">{m.text}</div>}
-      <div class="menu-options">
+      <div class="menu-options" style={m.columns ? { gridTemplateRows: `repeat(${Math.ceil(m.options.length / m.columns)}, auto)` } : {}}>
         {m.options.map((o, i) => (
           <button
             key={i}
@@ -585,10 +601,12 @@ function MinigameLayer() {
                 {group.map((s) => (
                   <span class="pill" style={{ background: color(s) }} key={s}>
                     {name(s)}
-                    <b class={mg.result!.deltas[s]! >= 0 ? 'plus' : 'minus'}>
-                      {mg.result!.deltas[s]! >= 0 ? '+' : '−'}
-                      {Math.abs(mg.result!.deltas[s]!)}
-                    </b>
+                    {!store.freePlay.value && (
+                      <b class={mg.result!.deltas[s]! >= 0 ? 'plus' : 'minus'}>
+                        {mg.result!.deltas[s]! >= 0 ? '+' : '−'}
+                        {Math.abs(mg.result!.deltas[s]!)}
+                      </b>
+                    )}
                   </span>
                 ))}
               </div>
@@ -679,7 +697,7 @@ export function App() {
       {screen === 'boot' && <Loading />}
       {screen === 'title' && <Title />}
       {screen === 'setup' && <Setup />}
-      {(screen === 'board' || screen === 'results' || (screen === 'minigame' && store.minigame.value?.phase === 'result')) && <Hud />}
+      {!store.freePlay.value && (screen === 'board' || screen === 'results' || (screen === 'minigame' && store.minigame.value?.phase === 'result')) && <Hud />}
       {screen === 'board' && (
         <>
           <TurnOrder />
@@ -694,6 +712,119 @@ export function App() {
       <Hint />
       {store.paused.value && <div class="pause-dim" />}
       <MenuLayer />
+      {screen !== 'setup' && screen !== 'title' && <NetBadge />}
+      <NetJoinDialog />
+      <NetLeaveDialog />
+      <NetStatus />
     </div>
   );
+}
+
+// ---------------------------------------------------------------------------- online
+
+/** Host's setup screen: room code, link and who is connected. */
+function NetRoomPanel() {
+  const net = store.net.value;
+  const [copied, setCopied] = useState(false);
+  if (!net) return null;
+  const copy = () => {
+    void navigator.clipboard?.writeText(net.link).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
+  return (
+    <div class="net-room">
+      <div class="net-code">
+        Sala <b>{net.code}</b>
+      </div>
+      <button class="chip" onClick={copy}>
+        {copied ? 'Link copiado!' : 'Copiar link para os amigos'}
+      </button>
+      <div class="net-peers">
+        {net.peers.length ? net.peers.map((p) => <span key={p.id}>Online {p.n} · {p.ping} ms</span>) : <span>Ninguém conectado ainda</span>}
+      </div>
+    </div>
+  );
+}
+
+/** Small room badge during the match. */
+function NetBadge() {
+  const net = store.net.value;
+  if (!net || net.status !== 'open') return null;
+  const ping = net.role === 'guest' ? null : net.peers.map((p) => `${p.n}: ${p.ping} ms`).join(' · ');
+  return (
+    <div class="net-badge">
+      Online · sala {net.code}
+      {net.role === 'guest' ? ` · você é o online ${net.myN}` : ping ? ` · ${ping}` : ''}
+    </div>
+  );
+}
+
+function NetJoinDialog() {
+  const d = store.netJoin.value;
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (d) ref.current?.focus();
+  }, [!!d]);
+  if (!d) return null;
+  const submit = () => act('netJoin', ref.current?.value ?? d.code);
+  return (
+    <div class="net-dialog">
+      <div class="menu-title">Entrar numa sala</div>
+      <div class="menu-text">Digite o código de 5 letras que o anfitrião passou.</div>
+      <input
+        ref={ref}
+        class="net-input"
+        value={d.code}
+        maxLength={8}
+        spellcheck={false}
+        autocomplete="off"
+        onInput={(e) => (store.netJoin.value = { code: (e.currentTarget as HTMLInputElement).value.toUpperCase(), error: '' })}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            submit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            act('netJoinCancel');
+          }
+        }}
+      />
+      {d.error && <div class="net-error">{d.error}</div>}
+      <div class="net-buttons">
+        <button class="opt" onClick={() => act('netJoinCancel')}>
+          Voltar
+        </button>
+        <button class="opt sel" onClick={submit}>
+          Entrar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function NetLeaveDialog() {
+  if (!store.netLeave.value) return null;
+  const host = store.net.value?.role === 'host';
+  return (
+    <div class="net-dialog">
+      <div class="menu-title">Sair da sala?</div>
+      <div class="menu-text">{host ? 'A sala fecha para todos.' : 'Seus jogadores viram CPU.'} A: sair · B: continuar jogando</div>
+      <div class="net-buttons">
+        <button class="opt" onClick={() => act('netStay')}>
+          Continuar
+        </button>
+        <button class="opt sel" onClick={() => act('netLeave')}>
+          Sair da sala
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function NetStatus() {
+  const t = store.netStatus.value;
+  if (!t) return null;
+  return <div class="net-status">{t}</div>;
 }

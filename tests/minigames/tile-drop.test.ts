@@ -21,7 +21,7 @@ describe('tile drop', () => {
     expect(tileAt(s, 0, c.x + TD.pitch / 2, c.z)).toBe(-1);
   });
 
-  it('a touched tile falls 2 seconds later, not before', () => {
+  it('a touched tile falls 1 second later, not before', () => {
     const s = createTileDrop([0, 1]);
     const b = s.bodies[0]!;
     const t = tileAt(s, 0, b.x, b.z);
@@ -45,7 +45,7 @@ describe('tile drop', () => {
     b.z = c.z + TD.pitch / 2;
     expect(solidAt(s, 0, b.x, b.z)).toBe(false);
     expect(solidAt(s, 1, b.x, b.z)).toBe(true);
-    run(s, 70);
+    run(s, 120);
     expect(b.grounded).toBe(true);
     expect(b.y).toBeCloseTo(floorY(1), 3);
     expect(s.onFloor[0]).toBe(1);

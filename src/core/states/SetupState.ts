@@ -7,6 +7,7 @@ import type { Game, GameStateNode } from '../Game';
 import { store, uiActions, type SetupState as SetupUi, type SetupSlot } from '../../ui/store';
 import { DirRepeat } from '../MenuNav';
 import { deviceLabel, sameDevice, type DeviceRef } from '../InputManager';
+import type { PlayerInput } from '../input-types';
 import { PLAYER_LOOKS, SLOT_COLORS, MIN_PLAYERS, MAX_PLAYERS, type ColorId } from '../../config/palette';
 import { MAX_SLOTS } from '../InputManager';
 import { CHARACTERS, CHARACTER_IDS, type CharacterId } from '../../config/characters';
@@ -23,7 +24,14 @@ export const setupRows = (count: number) => ({ players: count, rounds: count + 1
 export interface MatchSetup {
   cfg: MatchConfig;
   devices: DeviceRef[];
+  /** minigame mode: pick minigames from a menu instead of playing the board */
+  freePlay?: boolean;
+  /** online guest: replay the host's commands instead of driving the match */
+  follower?: boolean;
 }
+
+/** Rows that minigame mode skips (rounds and bonus stars mean nothing there). */
+const hiddenRow = (ui: SetupUi, row: number) => !!ui.freePlay && (row === setupRows(ui.count).rounds || row === setupRows(ui.count).bonus);
 
 export function defaultSetupUi(): SetupUi {
   return {
@@ -48,6 +56,7 @@ export function buildMatch(ui: SetupUi, devices: DeviceRef[], seed: number): Mat
         .map((s) => ({ name: s.name, color: s.color, character: s.character, control: s.control, difficulty: s.difficulty })),
     },
     devices: devices.slice(0, ui.count),
+    ...(ui.freePlay ? { freePlay: true } : {}),
   };
 }
 
@@ -56,9 +65,14 @@ export class SetupState implements GameStateNode {
   private devices: DeviceRef[] = Array.from({ length: MAX_SLOTS }, () => ({ kind: 'none' }) as DeviceRef);
   private v = new DirRepeat();
   private h = new DirRepeat();
+  /** online guests: per-device repeat for their own card (colour / character) */
+  private remoteDirs = new Map<string, { v: DirRepeat; h: DirRepeat }>();
   private armed = false;
 
-  constructor(private game: Game) {}
+  constructor(
+    private game: Game,
+    private mode: 'party' | 'minigames' = 'party',
+  ) {}
 
   private get ui(): SetupUi {
     return store.setup.value!;
@@ -76,8 +90,9 @@ export class SetupState implements GameStateNode {
     store.screen.value = 'setup';
     const prev = g.lastSetup;
     store.setup.value = prev
-      ? { ...prev, slots: prev.slots.map((s) => ({ ...s, control: 'cpu' as const, device: '' })), row: 0, message: defaultSetupUi().message }
+      ? { ...prev, slots: prev.slots.map(({ peer: _p, dev: _d, ...s }) => ({ ...s, control: 'cpu' as const, device: '' })), row: 0, message: defaultSetupUi().message }
       : defaultSetupUi();
+    this.set({ freePlay: this.mode === 'minigames' });
     for (let s = 0; s < MAX_SLOTS; s++) g.input.bind(s, { kind: 'none' });
     this.armed = false;
     uiActions.setupToggle = ((i: number) => this.toggle(i)) as never;
@@ -88,11 +103,30 @@ export class SetupState implements GameStateNode {
     uiActions.setupName = ((i: number, name: string) => this.setSlot(i, { name: name.slice(0, 12), customName: true })) as never;
     uiActions.setupNameDone = ((i: number) => this.nameDone(i)) as never;
     store.setupEditName.value = -1;
+    const net = g.net;
+    if (net?.isHost) {
+      net.accepting = () => g.state === this;
+      net.onPeerLeave = (peer) => this.ui.slots.forEach((sl, i) => sl.peer === peer && this.leave(i));
+      net.onSetName = (peer, i, name) => {
+        const sl = this.ui.slots[i];
+        if (!sl || sl.peer !== peer) return;
+        const n = name.trim().slice(0, 12);
+        this.setSlot(i, n ? { name: n, customName: true } : { name: defaultName(sl.color, sl.character), customName: false });
+      };
+      net.broadcast({ t: 'lobby' });
+      this.set({ message: 'Amigos online: abram o link ou digitem o código e apertem A · ' + defaultSetupUi().message });
+    }
     if (g.params.players) this.set({ count: Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.round(g.params.players))) });
     if (g.params.autoplay) queueMicrotask(() => this.start());
   }
 
   exit(): void {
+    const net = this.game.net;
+    if (net?.isHost) {
+      net.accepting = () => false;
+      net.onPeerLeave = null;
+      net.onSetName = null;
+    }
     delete uiActions.setupToggle;
     delete uiActions.setupCycle;
     delete uiActions.setupCharacter;
@@ -130,7 +164,7 @@ export class SetupState implements GameStateNode {
     if (i < 0) return;
     this.devices[i] = d;
     this.game.input.bind(i, d);
-    this.setSlot(i, { control: 'human', device: deviceLabel(d) });
+    this.setSlot(i, { control: 'human', device: deviceLabel(d), ...(d.kind === 'remote' ? { peer: d.peer, dev: d.dev } : {}) });
     this.set({ message: `${deviceLabel(d)} entrou como J${i + 1}` });
     this.game.audio.play('select');
   }
@@ -138,7 +172,8 @@ export class SetupState implements GameStateNode {
   private leave(i: number): void {
     this.devices[i] = { kind: 'none' };
     this.game.input.bind(i, { kind: 'none' });
-    this.setSlot(i, { control: 'cpu', device: '' });
+    const { peer: _p, dev: _d, ...rest } = this.ui.slots[i]!;
+    this.set({ slots: this.ui.slots.map((sl, k) => (k === i ? { ...rest, control: 'cpu' as const, device: '' } : sl)) });
     this.game.audio.play('back');
   }
 
@@ -207,6 +242,11 @@ export class SetupState implements GameStateNode {
     g.audio.unlock();
     const ui = this.ui;
     g.lastSetup = ui;
+    if (g.net?.isHost && g.params.autoplay && g.net.s.guests().length < g.params.guests) {
+      // tests: wait for the expected guests before starting
+      setTimeout(() => g.state === this && this.start(), 200);
+      return;
+    }
     const seed = g.params.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]! >>> 0;
     const setup = buildMatch(ui, this.devices.slice(), seed);
     if (g.params.rounds) setup.cfg.totalRounds = g.params.rounds;
@@ -232,6 +272,10 @@ export class SetupState implements GameStateNode {
     let my = 0;
     for (const { device, input } of devs) {
       const slot = this.slotOf(device);
+      if (device.kind === 'remote') {
+        this.remoteControl(device, input, slot, dt);
+        continue;
+      }
       const controls = slot >= 0 || !this.devices.some((d) => d.kind !== 'none');
       if (input.a.pressed) {
         if (this.ui.row === setupRows(this.ui.count).start) {
@@ -273,12 +317,42 @@ export class SetupState implements GameStateNode {
     const dh = this.h.step(mx, dt);
     const R = setupRows(this.ui.count);
     if (dv) {
-      this.set({ row: (this.ui.row + dv + R.total) % R.total });
+      let row = (this.ui.row + dv + R.total) % R.total;
+      while (hiddenRow(this.ui, row)) row = (row + dv + R.total) % R.total;
+      this.set({ row });
       g.audio.play('blip');
     } else if (dh && this.ui.row < R.start) this.adjust(this.ui.row, dh as -1 | 1);
     else if (dh && (this.ui.row === R.start || this.ui.row === R.back)) {
       this.set({ row: this.ui.row === R.start ? R.back : R.start });
       g.audio.play('blip');
+    }
+  }
+
+  /**
+   * An online guest's device: A joins (or changes the character), B leaves, up/down change the
+   * character and left/right the colour of their own card. The shared cursor, rounds and Start
+   * stay with the host.
+   */
+  private remoteControl(device: Extract<DeviceRef, { kind: 'remote' }>, input: Readonly<PlayerInput>, slot: number, dt: number): void {
+    const key = `${device.peer}|${device.dev}`;
+    let rep = this.remoteDirs.get(key);
+    if (!rep) this.remoteDirs.set(key, (rep = { v: new DirRepeat(), h: new DirRepeat() }));
+    if (input.a.pressed) {
+      if (slot < 0) this.join(device);
+      else this.cycleCharacter(slot, 1);
+      return;
+    }
+    if (slot < 0) return;
+    if (input.b.pressed) {
+      this.leave(slot);
+      return;
+    }
+    const dv = -rep.v.step(input.move.y, dt);
+    const dh = rep.h.step(input.move.x, dt);
+    if (dv) this.cycleCharacter(slot, dv as -1 | 1);
+    else if (dh) {
+      this.swapColor(slot, dh as -1 | 1);
+      this.game.audio.play('blip');
     }
   }
 

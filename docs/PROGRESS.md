@@ -158,3 +158,53 @@ Durable checkpoint for the M0 → M10 build (TDD §17). Updated after each miles
 - Chão Desabando with humans: jump timing over the gaps, steering while falling, and whether the floor-follow camera reads well.
 - Key Keeper with humans: crate and bridge jumps, and whether 20 s is a good round length.
 - Key rebinding on both keyboard layouts, including rebinding Pause.
+
+## Update 2026-12-05: minigame mode
+
+- Title menu has **Minijogos**: party setup (rounds and bonus stars hidden), then a two-column list of every minigame. Games with more than one format ask for the format (the hint names the teams). Play, see places (no coins), and return to the list with the last game selected. "Voltar à tela inicial" or Pause → quit leaves.
+- Runs on a `BoardSession` with `MatchSetup.freePlay` (`BoardPlayState.freePlay()`). The board stays as a backdrop, with no HUD or player tags (`store.freePlay`). Teams come from `freeTeams()`, which mgtest now uses too. Humans come first, so they get the duel and the small side of few-vs-many. Each play salts the minigame RNG, so replays differ.
+- Menus can set `columns` (grid; left/right jumps a column).
+
+### Needs manual check (this update)
+
+- Minigame mode with gamepads and two keyboard players: the picker answers to any device.
+
+## Update 2026-12-05: player feedback round 3 (6 requests)
+
+- **Chão de Espinhos:** each spike plate has its own material; during the warning the whole square (plate plus a full-tile overlay) goes solid red and pulses faster in the last half second. Fired tiles stay dark red.
+- **Chão Desabando:** camera pitch 58° → 30° (you see the floor you're on and part of the ones below). Floors are plain rounded blocks in strong colours (yellow, green, cyan, blue, purple; red is kept for "about to fall"). Floor gap 8 → 14 and falls capped at 12 units/s, so a drop between floors takes about 1.3 s. Fuse 2 s → 1 s.
+- **Grab:** `GRAB.holdSec` 1.6 → 0.2 s.
+- **Memória de Frutas** (`fruit-match`) replaces Memória de Números (`digit-recall`, deleted). A 5×5 grid (6×6 above 4 players) of tiles with procedural fruits (`fruit-match/fruits.ts`). You memorise for 10 / 7 / 5 s. Then the tiles flip face down and the fruit appears on three screens. You have 5.5 / 5 / 4.5 s to reach a tile with that fruit. The tiles flip back, the wrong ones drop and players on them fall into pink goo. Safe tiles per round: 4/3/2 (6/5/3 above 4 players). Three rounds, last ones standing win. The CPU's recall comes from a hash (easy 55%, normal 72%, hard 88%, −8% per round).
+- **Pista Maluca** (`obstacle-dash`, FFA): a new original obstacle race up the screen, about 30–40 s for CPUs. Sections: spinning logs over a slime pit (you can wade up a ramp at the end), knee-high spinner bars and two pendulum balls, three sliding-wall rows (the total gap stays the same and moves between the middle and the ends) and doors that keep closing, then a slippery slope (low grip, slides you back) with rolling balls. Landing from a jump costs 0.22 s of speed. Ends when everyone finishes or 15 s after the first finisher (110 s max). Players who don't finish are placed by the furthest point they reached.
+- **Pula-Serra:** players were sometimes out on the first tick because the arm started at a random angle on top of them. The arm now starts in the middle of the widest gap between players, waits 1 s and then spins up over 2 s. The spawn ring is wider for more than 4 players. A test covers 2–8 players with 40 seeds each.
+
+### Needs manual check (this update)
+
+- Pista Maluca with humans: the camera follows the middle of the running humans, so players far apart get edge arrows. Check difficulty: log drift, wall gap widths, door timing, ball rate.
+- Memória de Frutas: is 0.2 s grab plus crowding on 2 safe tiles fun or too chaotic? Are the fruits readable at 8 players (6×6)?
+- Grab at 0.2 s: throwing (C again while holding) now has a very short window.
+
+## Update 2026-12-05: online play
+
+- Title → **Jogar online**: "Criar sala: festa / minijogos" or "Entrar numa sala" (5-character code; links `?room=CODE` join directly). Each computer can bring several players (both keyboard layouts and pads), up to 8 slots in total. Code in `src/net/`; protocol notes at the top of `src/net/protocol.ts`.
+- **Host-authoritative, followers re-simulate.** Guests send their raw devices to the host. There each guest device is a `remote` `DeviceRef`, so join, menus, the die and minigame play all go through `input.get(slot)` as for local players. Guests get every board `Command` (plus a `hashState`) and re-apply it. In minigames the host sends each step's final inputs for every participant, CPUs included, and guests step the same logic with them. Every 60 steps a guest sends a hash; if it differs, the host sends its state and the guest overwrites its own (`net/stateSync.ts`). Results always come from the host. Data-only UI signals are mirrored (setup, menu, hint, map mode, minigame screen without scores/timer/loading). Guests compute the HUD, banners and Director beats themselves.
+- Guests: `LobbyState` (the setup screen, mirrored). A joins, ↑↓ changes your character, ←→ your colour, C types your name. Only the host moves the shared cursor and starts. The minigame picker and results menu belong to the host. Online, Esc / Start never pauses: it asks "Sair da sala?". A guest who leaves becomes a CPU at once, mid-turn and mid-minigame included. When the host leaves, the room closes.
+- While online, the loop keeps running when the tab is hidden (worker timer, `Loop.setKeepAlive`), so a host who minimises the browser doesn't freeze everyone.
+- Transports: `LocalTransport` (`?net=local`, BroadcastChannel between tabs: dev and tests) and `PeerTransport` (WebRTC through the `peerjs` package and its free public signalling server, 0.peerjs.com).
+- Test flags: `?net=local&host=CODE` creates a room with that code. With `autoplay=1&guests=N` the host waits for N guests before starting. `?net=local&room=CODE` joins it.
+
+### Measurements (this update)
+
+- `tests/net/` (35 tests): input packing, remote taps shorter than a network hop, handshake / leave / busy / taken on the local transport, a whole 6-player match replayed from host commands (hash equal after every command), and all 12 minigames at 4 and 8 players stepped from JSON-round-tripped host inputs (hash equal every 60 steps).
+- Browser (two Chromium tabs, `net=local`): an all-CPU 2-round party with a following guest gave identical final boards (coins, stars, spaces, rng). A guest playing as a human joined with its keyboard, rolled, readied, played a minigame and reached the podium in sync. The same human-guest party over real WebRTC (`PeerTransport`, public signalling server, two tabs) ended with identical boards, about 2 ms ping. "Montar a festa" sent the guest back to the lobby. A guest leaving on its own turn menu became a CPU and the host carried on.
+
+### Deviations (this update)
+
+- New dependency `peerjs` (1.5.x) for `PeerTransport`. A hand-written client for the PeerJS server protocol was tried first; the public server did not relay its OFFER messages.
+- No AFK timeout for remote humans yet.
+- Published on Netlify: https://ilhas-da-festa.netlify.app (site `ilhas-da-festa`, team protection turned off so anyone with the link can open it). Checked live: a room was created, a guest tab joined and took a slot, and the board loaded with no console errors.
+
+### Needs manual check (this update)
+
+- Real internet play on two computers (different networks): NAT traversal (a TURN server may be needed: `VITE_TURN_URL/USER/CRED`), and lag in the fast minigames.
+- Cross-browser (Chrome host + Firefox guest): watch the console for `[net] … out of sync` warnings (Math.sin/cos can differ between engines).

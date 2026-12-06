@@ -17,6 +17,9 @@ export const SAW = {
   secondArmAt: 18 * 60,
   maxTicks: 60 * 60,
   width: 0.55, // half thickness of the sweep, world units
+  /** the arm waits still in a gap between players for holdTicks, then reaches omega0 over spinUpTicks */
+  holdTicks: 60,
+  spinUpTicks: 120,
 };
 
 export type SawEvent = { kind: 'out'; slot: number } | { kind: 'arm' };
@@ -35,19 +38,42 @@ export interface SawState {
   finished: boolean;
 }
 
+/**
+ * Arm start angle: the middle of the widest angular gap between players, so the arm never starts on
+ * top of someone (a random angle used to kill whoever stood there on the first tick).
+ */
+export function startAngle(bodies: readonly Pick<Body, 'x' | 'z'>[]): number {
+  if (bodies.length === 0) return 0;
+  const angles = bodies.map((b) => Math.atan2(b.z, b.x)).sort((a, b) => a - b);
+  let best = 0;
+  let bestGap = -1;
+  angles.forEach((a, k) => {
+    const next = k + 1 < angles.length ? angles[k + 1]! : angles[0]! + Math.PI * 2;
+    if (next - a > bestGap) {
+      bestGap = next - a;
+      best = a + bestGap / 2;
+    }
+  });
+  return best;
+}
+
 export function createSaw(slots: number[], rng: Rng): SawState {
+  const bodies = slots.map((_, i) => {
+    // a wider ring for 5+ players, so the blade (and its hit width) fits between neighbours
+    const p = ringSpawn(slots.length, slots.length > 4 ? 4.4 : 3.2, i);
+    return makeBody(p.x, p.z);
+  });
+  rng.range(0, Math.PI * 2); // (was the start angle; keeps the stream in step)
+  const dir: 1 | -1 = rng.chance(0.5) ? 1 : -1;
   return {
     tick: 0,
     slots: slots.slice(),
-    bodies: slots.map((_, i) => {
-      const p = ringSpawn(slots.length, 3.2, i);
-      return makeBody(p.x, p.z);
-    }),
+    bodies,
     grab: makeGrab(slots.length),
     outAt: slots.map(() => -1),
-    angle: rng.range(0, Math.PI * 2),
-    omega: SAW.omega0,
-    dir: rng.chance(0.5) ? 1 : -1,
+    angle: startAngle(bodies),
+    omega: 0,
+    dir,
     arms: 1,
     events: [],
     finished: false,
@@ -74,7 +100,7 @@ export function timeToArm(s: SawState, a: number): number {
   for (const arm of armAngles(s)) {
     let d = angDiff(a, arm) * s.dir; // positive = ahead of the arm
     if (d < 0) d += Math.PI * 2;
-    best = Math.min(best, d / s.omega);
+    best = Math.min(best, d / Math.max(s.omega, 0.05));
   }
   return best;
 }
@@ -82,7 +108,8 @@ export function timeToArm(s: SawState, a: number): number {
 export function stepSaw(s: SawState, inputs: readonly Readonly<PlayerInput>[], _rng: Rng, dt: number): void {
   if (s.finished) return;
   s.tick++;
-  s.omega = Math.min(SAW.omegaMax, s.omega + SAW.omegaGain * dt);
+  const spin = s.tick - SAW.holdTicks;
+  s.omega = spin <= 0 ? 0 : spin <= SAW.spinUpTicks ? SAW.omega0 * (spin / SAW.spinUpTicks) : Math.min(SAW.omegaMax, s.omega + SAW.omegaGain * dt);
   const prev = s.angle;
   s.angle += s.omega * s.dir * dt;
   if (s.tick === SAW.secondArmAt) {

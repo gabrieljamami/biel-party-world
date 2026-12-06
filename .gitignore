@@ -52,3 +52,4 @@ Desktop.ini
 # Blender backup files (assets-src)
 *.blend1
 *.blend2
+.netlify/

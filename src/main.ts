@@ -16,6 +16,7 @@ import { TitleState } from './core/states/TitleState';
 import { SetupState, type MatchSetup } from './core/states/SetupState';
 import { MinigameState, type MinigameArgs } from './core/states/MinigameState';
 import { ResultsState } from './core/states/ResultsState';
+import { LobbyState } from './core/states/LobbyState';
 import type { BoardSession } from './core/states/BoardPlayState';
 import type { GameEvent } from './board/types';
 import { bakeAll, ICON_IDS } from './assets/bake';
@@ -47,13 +48,22 @@ const loop = new Loop(renderer, {
 });
 const game = new Game(renderer, input, audio, reg, loop, params, uiRoot);
 game.register('Title', () => new TitleState(game));
-game.register('Setup', () => new SetupState(game));
+game.register('Setup', ((mode?: 'party' | 'minigames') => new SetupState(game, mode)) as never);
 game.register('Board', ((setup: MatchSetup) => new BoardPlayState(game, setup)) as never);
 game.register('Minigame', ((args: MinigameArgs) => new MinigameState(game, args)) as never);
 game.register('Results', ((s: BoardSession, ev: GameEvent[]) => new ResultsState(game, s, ev)) as never);
+game.register('Lobby', () => new LobbyState(game));
 
-uiActions.menuPick = ((m: Menu, i: number) => game.nav.pick(m, i)) as never;
+uiActions.menuPick = ((m: Menu, i: number) => {
+  // online guest: the menu is the host's; the pick travels there
+  if (m.remote) game.net?.toHost({ t: 'menuPick', id: m.id, i });
+  else game.nav.pick(m, i);
+}) as never;
 uiActions.menuHover = ((m: Menu, i: number) => {
+  if (m.remote) {
+    game.net?.toHost({ t: 'menuHover', id: m.id, i });
+    return;
+  }
   const cur = store.menu.value;
   if (cur && cur.id === m.id && cur.selected !== i && !cur.options[i]?.disabled) {
     store.menu.value = { ...cur, selected: i };
@@ -61,11 +71,14 @@ uiActions.menuHover = ((m: Menu, i: number) => {
   }
 }) as never;
 
+uiActions.netLeave = (() => game.leaveRoom()) as never;
+uiActions.netStay = (() => (store.netLeave.value = false)) as never;
+
 // audio unlocks on the first gesture (TDD §14.4)
 input.onAnyInput = () => audio.unlock();
 addEventListener('pointerdown', () => audio.unlock());
 input.onPadDisconnect = (index) => {
-  if (game.state?.pausable) game.setPaused(true);
+  if (game.state?.pausable && !game.net) game.setPaused(true);
   store.toast.value = { key: Date.now(), text: `Reconecte o controle (controle ${index + 1})` };
 };
 
@@ -111,7 +124,8 @@ async function boot() {
   store.icons.value = icons;
   store.loading.value = null;
   game.goto(game.make('Title'));
-  Object.assign(window, { __game: game });
+  Object.assign(window, { __game: game, __store: store });
+  addEventListener('pagehide', () => game.net?.close());
 }
 
 boot().catch((e) => {

@@ -1,6 +1,6 @@
 /**
  * Tile Drop ("Chão Desabando", FFA / teams), user redesign: 5 floors stacked in the sky, each a grid
- * of separate square tiles with gaps you have to jump. A tile you touch shakes and falls 2 seconds
+ * of separate square tiles with gaps you have to jump. A tile you touch shakes and falls 1 second
  * later. Fall through and you land on the floor below (you can steer in the air); fall off the
  * bottom floor and you're out. The last one standing (or the last team) wins. Grab rivals (C).
  * Odd floors are shifted half a step, so a gap above is usually right over a tile below. Pure.
@@ -18,10 +18,12 @@ export const TD = {
   /** tile width; tiles sit `pitch` apart, so the gap between them is pitch − tile (must be jumped) */
   tile: 1.8,
   pitch: 3.0,
-  /** vertical distance between floors (top surfaces at y = 0, −gap, −2·gap …) */
-  floorGap: 8,
+  /** vertical distance between floors (top surfaces at y = 0, −gap, −2·gap …): far enough to pick a landing */
+  floorGap: 14,
+  /** falls are capped at this speed (units/s), so a drop between floors lasts ~1.3 s */
+  maxFall: 12,
   /** a touched tile falls this long after the first touch */
-  fuseTicks: 120,
+  fuseTicks: 60,
   maxTicks: 150 * 60,
   /** standing tolerance past a tile's edge (the body has a radius) */
   edge: 0.2,
@@ -171,6 +173,7 @@ export function stepTileDrop(s: TileDropState, inputs: readonly Readonly<PlayerI
     }
     const m = grabMove(s.grab, i, inputs[i]!);
     const y0 = b.y;
+    b.vy = Math.max(b.vy, -TD.maxFall);
     stepBody(b, m.x, m.z, m.jump, dt, { floor: (x, z) => groundUnder(s, x, z, y0), speed: PHYS.speed * m.speedK });
     // the kit's kill height is for single-floor arenas; here only the bottom of the tower counts
     b.alive = true;

@@ -20,6 +20,12 @@ export class Loop {
   fps = 60;
   private fpsAcc = 0;
   private fpsFrames = 0;
+  /**
+   * Online play: keep the logic running while the tab is hidden (the host minimised, a guest
+   * switched tabs). Browsers stop requestAnimationFrame for hidden tabs but not a worker's timer.
+   */
+  keepAlive = false;
+  private ticker: Worker | null = null;
 
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -29,14 +35,41 @@ export class Loop {
   }
 
   start(): void {
-    this.renderer.setAnimationLoop(() => this.frame());
+    this.renderer.setAnimationLoop(() => {
+      if (!this.ticker) this.frame();
+    });
+    document.addEventListener('visibilitychange', () => this.syncTicker());
   }
 
   stop(): void {
     this.renderer.setAnimationLoop(null);
+    this.stopTicker();
   }
 
-  private frame(): void {
+  setKeepAlive(on: boolean): void {
+    this.keepAlive = on;
+    this.syncTicker();
+  }
+
+  private syncTicker(): void {
+    if (document.hidden && this.keepAlive) {
+      if (this.ticker) return;
+      const src = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16);'], { type: 'text/javascript' }));
+      this.ticker = new Worker(src);
+      URL.revokeObjectURL(src);
+      this.ticker.onmessage = () => {
+        if (!document.hidden || !this.keepAlive) this.stopTicker();
+        else this.frame(false);
+      };
+    } else this.stopTicker();
+  }
+
+  private stopTicker(): void {
+    this.ticker?.terminate();
+    this.ticker = null;
+  }
+
+  private frame(draw = true): void {
     const t0 = performance.now();
     this.timer.update();
     const dt = Math.min(this.timer.getDelta(), 0.25);
@@ -53,7 +86,7 @@ export class Loop {
     }
     const alpha = this.acc / STEP;
     this.hooks.frameUpdate(this.paused ? 0 : dt, alpha);
-    this.hooks.render();
+    if (draw) this.hooks.render();
     this.frameMs = performance.now() - t0;
     this.fpsAcc += dt;
     this.fpsFrames++;

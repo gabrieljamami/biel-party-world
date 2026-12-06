@@ -1096,6 +1096,25 @@ h2 {
   font-size: 18px;
   box-shadow: 0 3px 0 #9aa6b6;
 }
+/* grid menu (minigame list): centred, options flow down then across */
+.menu.grid {
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  max-width: min(860px, 94vw);
+}
+.menu.grid .menu-options {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.menu.grid .opt {
+  font-size: 19px;
+  padding: 7px 14px;
+}
+.menu.grid .menu-hint {
+  min-height: 2.6em;
+}
 .menu.options .menu-options {
   max-height: 64vh;
   overflow-y: auto;
@@ -1223,4 +1242,97 @@ h2 {
 .player-marker.other .pm-name {
   font-size: 13px;
   opacity: 0.92;
+}
+
+/* ---------------------------------------------------------------- online */
+.net-room {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  justify-content: center;
+  margin: 8px 0 4px;
+  flex-wrap: wrap;
+}
+.net-code {
+  font-size: 22px;
+}
+.net-code b {
+  color: var(--gold);
+  letter-spacing: 4px;
+  font-size: 30px;
+}
+.net-peers {
+  display: flex;
+  gap: 10px;
+  font-size: 15px;
+  opacity: 0.85;
+}
+.guest-help {
+  font-size: 18px;
+  margin: 10px 0;
+}
+.net-badge {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 3px 12px;
+  font-size: 14px;
+  opacity: 0.85;
+  pointer-events: none;
+}
+.net-dialog {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--panel-solid);
+  border-radius: var(--radius);
+  padding: 18px 24px;
+  min-width: 360px;
+  text-align: center;
+  z-index: 20;
+  pointer-events: auto;
+}
+.net-dialog .menu-title {
+  font-size: 26px;
+  margin-bottom: 6px;
+}
+.net-input {
+  font-family: var(--font);
+  font-size: 40px;
+  letter-spacing: 10px;
+  text-align: center;
+  text-transform: uppercase;
+  width: 260px;
+  margin: 12px auto;
+  display: block;
+  border-radius: 12px;
+  border: 3px solid var(--gold);
+  background: rgba(255, 255, 255, 0.95);
+  color: #222;
+  padding: 6px;
+}
+.net-error {
+  color: #ffb0a8;
+  margin-bottom: 8px;
+}
+.net-buttons {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  margin-top: 8px;
+}
+.net-status {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel-solid);
+  border-radius: var(--radius);
+  padding: 14px 28px;
+  font-size: 26px;
+  z-index: 19;
 }

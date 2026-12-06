@@ -26,6 +26,7 @@ import { WorldPrompts } from '../ui/world/WorldPrompt';
 import { store, openMenu, closeMenu, type Options, type SetupState } from '../ui/store';
 import { load, save } from './storage';
 import { setPerformanceMode } from './stage';
+import type { Online } from '../net/online';
 
 export interface GameStateNode {
   readonly name: string;
@@ -52,6 +53,13 @@ export interface GameParams {
   mgFormat: string;
   /** debug: number of players (4–8) for autoplay / mgtest */
   players: number | null;
+  /** online transport: 'peer' (WebRTC, default) or 'local' (tabs of one browser: dev / tests) */
+  net: 'peer' | 'local';
+  /** ?room=CODE: join that room on start */
+  room: string | null;
+  /** tests: ?host=CODE creates a room with that code on start (with autoplay, waits for ?guests=N) */
+  host: string | null;
+  guests: number;
 }
 
 export function readParams(search = location.search): GameParams {
@@ -67,6 +75,10 @@ export function readParams(search = location.search): GameParams {
     mgtest: q.get('mgtest'),
     mgFormat: q.get('format') ?? 'ffa',
     players: num('players'),
+    net: q.get('net') === 'local' ? 'local' : 'peer',
+    room: q.get('room'),
+    host: q.get('host'),
+    guests: num('guests') ?? 0,
   };
 }
 
@@ -78,6 +90,15 @@ export class Game {
   /** presentation time multiplier (fast-forward) */
   timeScale = 1;
   lastSetup: SetupState | null = null;
+  private _net: Online | null = null;
+  /** online room (host or guest), null offline; the loop keeps running in a hidden tab meanwhile */
+  get net(): Online | null {
+    return this._net;
+  }
+  set net(n: Online | null) {
+    this._net = n;
+    this.loop.setKeepAlive(!!n);
+  }
   private pauseReturnMenu: (() => void) | null = null;
   private factories: Record<string, (...args: never[]) => GameStateNode> = {};
 
@@ -96,7 +117,7 @@ export class Game {
     store.options.value = load<Options>('options', store.options.value);
     this.applyOptions();
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.state?.pausable && this.state.name.startsWith('Minigame')) this.setPaused(true);
+      if (document.hidden && !this.net && this.state?.pausable && this.state.name.startsWith('Minigame')) this.setPaused(true);
     });
   }
 
@@ -137,16 +158,22 @@ export class Game {
   menuInputs(): Readonly<PlayerInput>[] {
     const m = store.menu.value;
     if (m && m.slot >= 0) return [this.input.get(m.slot)];
-    return this.input.deviceInputs().map((d) => d.input);
+    // online: menus nobody owns (pause, minigame picker, results) belong to the host's computer
+    return this.input.deviceInputs(!!this.net).map((d) => d.input);
   }
 
   private pauseRequested(): boolean {
-    for (const d of this.input.deviceInputs()) if (d.input.pause.pressed) return true;
+    for (const d of this.input.deviceInputs(true)) if (d.input.pause.pressed) return true;
     return false;
   }
 
   setPaused(p: boolean): void {
     if (store.paused.value === p) return;
+    if (p && this.net) {
+      // an online game never freezes: Esc / Start asks whether to leave the room
+      store.netLeave.value = true;
+      return;
+    }
     store.paused.value = p;
     this.loop.paused = p;
     this.state?.onPause?.(p);
@@ -316,9 +343,48 @@ export class Game {
 
   // ------------------------------------------------------------------ loop hooks
 
+  /** leave the online room (back to the title screen) */
+  leaveRoom(): void {
+    const net = this.net;
+    if (!net) return;
+    this.net = null;
+    net.close();
+    this.goto(this.make('Title'));
+  }
+
+  /** online: Esc / Start opens "leave the room?" (A: leave, B: stay); the game goes on meanwhile */
+  private leaveDialog(): boolean {
+    const local = this.input.deviceInputs(true);
+    if (!store.netLeave.value) {
+      if (this.state?.name !== 'Title' && this.state?.name !== 'Setup' && local.some((d) => d.input.pause.pressed)) {
+        store.netLeave.value = true;
+        this.audio.play('select');
+      }
+      return store.netLeave.value;
+    }
+    if (local.some((d) => d.input.a.pressed)) {
+      this.audio.play('back');
+      this.leaveRoom();
+    } else if (local.some((d) => d.input.b.pressed || d.input.pause.pressed)) {
+      store.netLeave.value = false;
+      this.audio.play('back');
+    }
+    return true;
+  }
+
   fixedUpdate(dt: number, tick: number): void {
     this.state?.preSample?.(tick);
+    this.input.mutedLocal = store.netLeave.value;
     this.input.sample(tick);
+    const net = this.net;
+    if (net) {
+      net.sendInput();
+      const dialog = this.leaveDialog();
+      // a guest's copy of the host's menu: picks go to the host (mouse) or through its input
+      if (!dialog && !store.menu.value?.remote) this.nav.update(this.menuInputs(), dt);
+      this.state?.fixedUpdate(dt, tick);
+      return;
+    }
     if (this.state?.pausable && this.pauseRequested()) {
       this.setPaused(true);
       return;

@@ -7,8 +7,29 @@ import {
   type PlayerInput,
 } from './input-types';
 import { load, save } from './storage';
+import type { RawDevice } from '../net/inputPack';
 
-export type DeviceRef = { kind: 'kb'; layout: 0 | 1 } | { kind: 'pad'; index: number } | { kind: 'none' };
+/** `remote`: a device on an online guest's computer (`dev` is its local key: kb0, kb1, pad0…; `n` the guest number). */
+export type DeviceRef =
+  | { kind: 'kb'; layout: 0 | 1 }
+  | { kind: 'pad'; index: number }
+  | { kind: 'remote'; peer: string; dev: string; n: number }
+  | { kind: 'none' };
+
+/** Online guests' devices, as received by the host (net/NetSession.ts RemoteInputs). */
+export interface RemoteSource {
+  get(peer: string, dev: string): RawDevice | undefined;
+  devices(): { peer: string; n: number; dev: string }[];
+  /** presses since the previous call, per `peer|dev` (bit 0 a, 1 b, 2 c) */
+  takeHits(): Map<string, number>;
+}
+
+/** The same device as seen from its own computer (a remote kb0 is "my" keyboard on the guest). */
+export function localRef(d: DeviceRef): DeviceRef {
+  if (d.kind !== 'remote') return d;
+  if (d.dev.startsWith('kb')) return { kind: 'kb', layout: d.dev === 'kb1' ? 1 : 0 };
+  return { kind: 'pad', index: Number(d.dev.slice(3)) || 0 };
+}
 
 export interface KbLayout {
   up: string[];
@@ -111,7 +132,8 @@ export function actionKey(layout: 0 | 1, action: KbAction): string {
 }
 
 /** Key / button names for a device: move, A, B, C (for the on-screen controls list). */
-export function deviceKeys(d: DeviceRef, bothLayouts = false): { move: string; a: string; b: string; c: string } {
+export function deviceKeys(device: DeviceRef, bothLayouts = false): { move: string; a: string; b: string; c: string } {
+  const d = localRef(device);
   if (d.kind === 'pad') return { move: 'analógico / direcional', a: 'A', b: 'B', c: 'X ou Y' };
   if (d.kind !== 'kb') return { move: '', a: '', b: '', c: '' };
   const ls: (0 | 1)[] = bothLayouts ? [0, 1] : [d.layout];
@@ -160,6 +182,11 @@ export class InputManager {
   private recording: InputLog | null = null;
   private replayLog: Map<string, PlayerInput> | null = null;
   private padIndexes: number[] = [];
+  /** host of an online room: guests' devices */
+  remote: RemoteSource | null = null;
+  /** online "leave the room?" dialog: this computer's keyboards / pads stop driving their slots */
+  mutedLocal = false;
+  private hits = new Map<string, number>();
   onPadDisconnect: ((index: number) => void) | null = null;
   /** Fired on any key / pad button (audio unlock etc). */
   onAnyInput: (() => void) | null = null;
@@ -294,6 +321,20 @@ export class InputManager {
     Object.assign(out.pause, t.pause.update(btn(9)));
   }
 
+  /** an online guest's device: held buttons + presses latched by the guest since the last sample (no pause: guests pause locally) */
+  private readRemote(peer: string, dev: string, t: SlotTrackers, out: PlayerInput) {
+    const raw = this.remote?.get(peer, dev);
+    const hit = this.hits.get(`${peer}|${dev}`) ?? 0;
+    const down = raw?.down ?? 0;
+    const m = normaliseDiagonal(raw?.x ?? 0, raw?.y ?? 0);
+    out.move.x = m.x;
+    out.move.y = m.y;
+    Object.assign(out.a, t.a.update((down & 1) !== 0, (hit & 1) !== 0));
+    Object.assign(out.b, t.b.update((down & 2) !== 0, (hit & 2) !== 0));
+    Object.assign(out.c, t.c.update((down & 4) !== 0, (hit & 4) !== 0));
+    Object.assign(out.pause, t.pause.update(false));
+  }
+
   private pads(): (Gamepad | null)[] {
     try {
       return navigator.getGamepads ? [...navigator.getGamepads()] : [];
@@ -307,6 +348,7 @@ export class InputManager {
     const pads = this.pads();
     this.padIndexes = pads.filter((p): p is Gamepad => !!p && p.mapping === 'standard').map((p) => p.index);
     const singleKb = !this.isLayoutBound(1);
+    this.hits = this.remote ? this.remote.takeHits() : this.hits.size ? new Map() : this.hits;
     for (let slot = 0; slot < MAX_SLOTS; slot++) {
       const out = this.inputs[slot]!;
       const replay = this.replayLog?.get(`${tick}:${slot}`);
@@ -322,8 +364,10 @@ export class InputManager {
       } else {
         const d = this.devices[slot]!;
         const t = this.trackers[slot]!;
-        if (d.kind === 'kb') this.readKb(this.kbKeys(d.layout, d.layout === 0 && singleKb), t, out);
+        if (this.mutedLocal && (d.kind === 'kb' || d.kind === 'pad')) copyInput(emptyInput(), out);
+        else if (d.kind === 'kb') this.readKb(this.kbKeys(d.layout, d.layout === 0 && singleKb), t, out);
         else if (d.kind === 'pad') this.readPad(pads[d.index], t, out);
+        else if (d.kind === 'remote') this.readRemote(d.peer, d.dev, t, out);
         else copyInput(emptyInput(), out);
       }
       if (this.recording && !cpu) this.recording.push({ tick, slot, input: copyInput(out) });
@@ -331,6 +375,7 @@ export class InputManager {
     // device-level inputs (join flow, menus)
     for (const layout of [0, 1] as const) this.readDevice(`kb${layout}`, (t, o) => this.readKb(KB_LAYOUTS[layout], t, o));
     for (const idx of this.padIndexes) this.readDevice(`pad${idx}`, (t, o) => this.readPad(pads[idx], t, o));
+    for (const r of this.remote?.devices() ?? []) this.readDevice(`r:${r.peer}|${r.dev}|${r.n}`, (t, o) => this.readRemote(r.peer, r.dev, t, o));
     this.latchedPress.clear();
     this.latchedRelease.clear();
   }
@@ -351,15 +396,34 @@ export class InputManager {
     return this.inputs[slot]!;
   }
 
-  /** Raw per-device input, for the "Press A to join" flow and menus. */
-  deviceInputs(): { device: DeviceRef; input: Readonly<PlayerInput> }[] {
+  /**
+   * Raw per-device input, for the "Press A to join" flow and menus. `local`: only this computer's
+   * keyboards and pads (an online host's guests are left out).
+   */
+  deviceInputs(local = false): { device: DeviceRef; input: Readonly<PlayerInput> }[] {
     const out: { device: DeviceRef; input: PlayerInput }[] = [];
+    const live = this.remote ? new Set(this.remote.devices().map((r) => `r:${r.peer}|${r.dev}|${r.n}`)) : null;
     for (const [key, input] of this.devInputs) {
-      const device: DeviceRef = key.startsWith('kb')
-        ? { kind: 'kb', layout: Number(key.slice(2)) as 0 | 1 }
-        : { kind: 'pad', index: Number(key.slice(3)) };
+      let device: DeviceRef;
+      if (key.startsWith('r:')) {
+        if (local || !live?.has(key)) continue;
+        const [peer, dev, n] = key.slice(2).split('|');
+        device = { kind: 'remote', peer: peer!, dev: dev!, n: Number(n) };
+      } else if (key.startsWith('kb')) device = { kind: 'kb', layout: Number(key.slice(2)) as 0 | 1 };
+      else device = { kind: 'pad', index: Number(key.slice(3)) };
       if (device.kind === 'pad' && !this.padIndexes.includes(device.index)) continue;
       out.push({ device, input });
+    }
+    return out;
+  }
+
+  /** this computer's devices with their keys (kb0, kb1, pad0…), for an online guest to send */
+  localDevices(): { key: string; input: Readonly<PlayerInput> }[] {
+    const out: { key: string; input: PlayerInput }[] = [];
+    for (const [key, input] of this.devInputs) {
+      if (key.startsWith('r:')) continue;
+      if (key.startsWith('pad') && !this.padIndexes.includes(Number(key.slice(3)))) continue;
+      out.push({ key, input });
     }
     return out;
   }
@@ -388,11 +452,13 @@ export function sameDevice(a: DeviceRef, b: DeviceRef): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === 'kb' && b.kind === 'kb') return a.layout === b.layout;
   if (a.kind === 'pad' && b.kind === 'pad') return a.index === b.index;
+  if (a.kind === 'remote' && b.kind === 'remote') return a.peer === b.peer && a.dev === b.dev;
   return a.kind === 'none';
 }
 
 export function deviceLabel(d: DeviceRef): string {
   if (d.kind === 'kb') return d.layout === 0 ? 'Teclado (WASD)' : 'Teclado (setas)';
   if (d.kind === 'pad') return `Controle ${d.index + 1}`;
+  if (d.kind === 'remote') return `Online ${d.n} · ${d.dev.startsWith('kb') ? (d.dev === 'kb1' ? 'teclado (setas)' : 'teclado') : 'controle'}`;
   return '—';
 }

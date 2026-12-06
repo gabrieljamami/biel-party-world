@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 
 export default defineConfig({
   plugins: [preact()],
+  // online play refuses guests running another build (src/net/protocol.ts)
+  define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
   // generated reports must not trigger dev-server page reloads
   server: { watch: { ignored: ['**/coverage/**', '**/sim-report.json', '**/.playwright-mcp/**'] } },
   build: {

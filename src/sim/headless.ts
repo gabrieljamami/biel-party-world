@@ -46,13 +46,14 @@ export const DEFAULT_SIM_POOL: SimMinigame[] = [
   { id: 'spike-floor-frenzy', formats: ['ffa'] },
   { id: 'saw-hop', formats: ['ffa'] },
   { id: 'block-bop', formats: ['ffa'] },
-  { id: 'digit-recall', formats: ['ffa'] },
+  { id: 'fruit-match', formats: ['ffa'] },
   { id: 'cannon-crossfire', formats: ['1v3'] },
   { id: 'key-keeper', formats: ['1v3'] },
   { id: 'bridge-builders', formats: ['2v2'] },
   { id: 'crab-stampede', formats: ['2v2'] },
   { id: 'bounce-brawl', formats: ['duel', 'ffa', '2v2', '1v3'] },
   { id: 'tile-drop', formats: ['ffa', '2v2', '1v3'] },
+  { id: 'obstacle-dash', formats: ['ffa'] },
 ];
 
 export interface MatchSummary {

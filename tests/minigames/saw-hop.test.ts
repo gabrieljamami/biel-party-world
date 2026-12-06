@@ -16,6 +16,8 @@ describe('saw hop', () => {
     const s = createSaw([0, 1], new Rng(1));
     s.dir = 1;
     s.angle = -0.3;
+    s.tick = SAW.holdTicks + SAW.spinUpTicks;
+    s.omega = SAW.omega0;
     s.bodies[0]!.x = 3;
     s.bodies[0]!.z = 0;
     s.bodies[1]!.x = -3;
@@ -23,6 +25,18 @@ describe('saw hop', () => {
     for (let t = 0; t < 30; t++) stepSaw(s, [emptyInput(), emptyInput()], new Rng(1), 1 / 60);
     expect(s.outAt[0]).toBeGreaterThan(0);
     expect(sawResult(s).winners).toEqual([1]);
+  });
+
+  it('nobody is out in the first 1.5 seconds, whatever the seed or player count', () => {
+    for (let n = 2; n <= 8; n++) {
+      for (let seed = 1; seed <= 40; seed++) {
+        const slots = Array.from({ length: n }, (_, i) => i);
+        const s = createSaw(slots, new Rng(seed));
+        const r = new Rng(seed);
+        for (let t = 0; t < 90; t++) stepSaw(s, slots.map(() => emptyInput()), r, 1 / 60);
+        expect(s.outAt.every((t) => t < 0)).toBe(true);
+      }
+    }
   });
 
   it('hard CPUs survive longer than an idle player', () => {

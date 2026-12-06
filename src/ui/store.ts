@@ -49,9 +49,13 @@ export interface Menu {
   onAdjust?: (i: number, dir: -1 | 1) => void;
   /** rows a mouse click adjusts instead of picking (default: all but the last) */
   adjustable?: (i: number) => boolean;
+  /** grid: options flow down, then across this many columns; left/right jumps a column */
+  columns?: number;
   /** called when the selection moves */
   onMove?: (i: number) => void;
   /** -1 = any device / P1 */
+  /** online guest: a copy of the host's menu (display only; picks go to the host) */
+  remote?: boolean;
 }
 
 export interface Banner {
@@ -71,6 +75,9 @@ export interface SetupSlot {
   name: string;
   /** typed by the player: kept when the colour or character changes */
   customName?: boolean;
+  /** online: the guest computer (peer id) and its local device key (kb0, pad1…) playing this slot */
+  peer?: string;
+  dev?: string;
 }
 
 export interface SetupState {
@@ -82,6 +89,8 @@ export interface SetupState {
   bonusStars: boolean;
   row: number;
   message: string;
+  /** minigame mode (title → "Minijogos"): no board match, rounds and bonus stars are hidden */
+  freePlay?: boolean;
 }
 
 export interface MinigameUi {
@@ -116,6 +125,21 @@ export interface ResultsUi {
   bonus: { title: string; slots: number[]; values: number[]; revealed: boolean }[];
   ranking: number[];
   stats: { slot: number; coins: number; stars: number; minigameCoins: number; maxCoins: number; eventLandings: number; spacesMoved: number }[];
+}
+
+/** Online room status (null = offline). */
+export interface NetUi {
+  role: 'host' | 'guest';
+  /** room code ('' while creating) */
+  code: string;
+  status: 'connecting' | 'open';
+  /** connected guests with their number and ping (ms) */
+  peers: { id: string; n: number; ping: number }[];
+  /** guest: my number and peer id */
+  myN: number;
+  myId: string;
+  /** link friends can open to join */
+  link: string;
 }
 
 export interface Options {
@@ -155,8 +179,18 @@ export const store = {
   setupEditName: signal(-1),
   /** bumped when key bindings change, so key labels re-render */
   keysVersion: signal(0),
+  /** minigame mode (title → "Minijogos"): no board HUD, no coins at stake */
+  freePlay: signal(false),
   /** last two minigames played, newest first (board sidebar) */
   recentGames: signal<{ title: string; winners: number[]; format: MinigameFormat }[]>([]),
+  /** online room (null offline) */
+  net: signal<NetUi | null>(null),
+  /** "enter a room code" dialog (null closed) */
+  netJoin: signal<{ code: string; error: string } | null>(null),
+  /** online: "leave the room?" dialog */
+  netLeave: signal(false),
+  /** online: big status line ("Conectando…", "Aguardando jogadores…") */
+  netStatus: signal<string | null>(null),
 };
 
 /** Callbacks the UI may invoke (mouse). Set by game states; components never import rules. */
@@ -187,6 +221,8 @@ export function openMenu(m: Omit<Menu, 'id' | 'selected'> & { selected?: number 
   return menu;
 }
 export function closeMenu(): void {
+  // an online guest's copy of the host's menu closes when the host's does
+  if (store.menu.value?.remote) return;
   store.menu.value = null;
 }
 export function setMenuSelected(i: number): void {

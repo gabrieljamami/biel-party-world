@@ -12,8 +12,8 @@ import { createSaw, stepSaw } from '../../src/minigames/saw-hop/logic';
 import { sawCpu } from '../../src/minigames/saw-hop/cpu';
 import { createBlockBop, stepBlockBop } from '../../src/minigames/block-bop/logic';
 import { blockBopCpu } from '../../src/minigames/block-bop/cpu';
-import { createDigit, stepDigit } from '../../src/minigames/digit-recall/logic';
-import { digitCpu } from '../../src/minigames/digit-recall/cpu';
+import { createFruit, stepFruit } from '../../src/minigames/fruit-match/logic';
+import { fruitCpu } from '../../src/minigames/fruit-match/cpu';
 import { createCannon, stepCannon } from '../../src/minigames/cannon-crossfire/logic';
 import { cannonCpu } from '../../src/minigames/cannon-crossfire/cpu';
 import { createKey, stepKey } from '../../src/minigames/key-keeper/logic';
@@ -26,6 +26,8 @@ import { createBrawl, stepBrawl } from '../../src/minigames/bounce-brawl/logic';
 import { brawlCpu } from '../../src/minigames/bounce-brawl/cpu';
 import { createTileDrop, stepTileDrop } from '../../src/minigames/tile-drop/logic';
 import { tileDropCpu } from '../../src/minigames/tile-drop/cpu';
+import { createDash, stepDash } from '../../src/minigames/obstacle-dash/logic';
+import { dashCpu } from '../../src/minigames/obstacle-dash/cpu';
 
 interface Case<S> {
   make: (seed: number) => S;
@@ -42,7 +44,7 @@ function cases(SLOTS: number[], few: number[], even: [number[], number[]]): Reco
     'spike-floor-frenzy': c({ make: () => createSpike(SLOTS), step: stepSpike, policy: spikeCpu, done: (s) => s.finished }),
     'saw-hop': c({ make: (seed) => createSaw(SLOTS, new Rng(seed)), step: stepSaw, policy: sawCpu, done: (s) => s.finished }),
     'block-bop': c({ make: (seed) => createBlockBop(SLOTS, new Rng(seed)), step: stepBlockBop, policy: blockBopCpu, done: (s) => s.finished }),
-    'digit-recall': c({ make: (seed) => createDigit(SLOTS, new Rng(seed)), step: stepDigit, policy: digitCpu, done: (s) => s.finished }),
+    'fruit-match': c({ make: (seed) => createFruit(SLOTS, new Rng(seed)), step: stepFruit, policy: fruitCpu, done: (s) => s.finished }),
     'cannon-crossfire': c({ make: () => createCannon(SLOTS, few), step: stepCannon, policy: cannonCpu, done: (s) => s.finished }),
     'key-keeper': c({ make: () => createKey(SLOTS, few), step: stepKey, policy: keyCpu, done: (s) => s.finished }),
     'crab-stampede': c({ make: () => createCrab(SLOTS, even), step: stepCrab, policy: crabCpu, done: (s) => s.finished }),
@@ -50,6 +52,7 @@ function cases(SLOTS: number[], few: number[], even: [number[], number[]]): Reco
     'bounce-brawl': c({ make: () => createBrawl(SLOTS), step: stepBrawl, policy: brawlCpu, done: (s) => s.finished }),
     'bounce-brawl (teams)': c({ make: () => createBrawl(SLOTS, [few, many]), step: stepBrawl, policy: brawlCpu, done: (s) => s.finished }),
     'tile-drop': c({ make: () => createTileDrop(SLOTS), step: stepTileDrop, policy: tileDropCpu, done: (s) => s.finished }),
+    'obstacle-dash': c({ make: () => createDash(SLOTS), step: stepDash, policy: dashCpu, done: (s) => s.finished }),
   };
 }
 

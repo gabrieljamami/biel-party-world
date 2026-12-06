@@ -82,6 +82,15 @@ export class MenuNav {
     if (menu.onAdjust && dh) {
       menu.onAdjust(menu.selected, dh as -1 | 1);
       this.audio.play('blip');
+    } else if (menu.columns && dh) {
+      // grid: jump to the same row of the next / previous column, if it has one
+      const rows = Math.ceil(n / menu.columns);
+      const j = menu.selected + dh * rows;
+      if (j >= 0 && j < n && !menu.options[j]!.disabled) {
+        setMenuSelected(j);
+        menu.onMove?.(j);
+        this.audio.play('blip');
+      }
     } else move = dv || dh;
     if (move && n > 0) {
       let i = menu.selected;

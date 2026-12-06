@@ -12,7 +12,7 @@ import type { Body } from './physics';
 
 export const GRAB = {
   reach: 1.15, // centre distance (plus both radii) to grab
-  holdSec: 1.6,
+  holdSec: 0.2,
   mashCut: 0.12, // each A/B/C press by the held player shortens the hold
   cooldownSec: 1.4,
   immuneSec: 1.0, // after being released

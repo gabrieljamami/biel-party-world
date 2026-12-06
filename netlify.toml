@@ -1,0 +1,10 @@
+# Netlify: deploy the prebuilt dist/ (npm run build, then npx netlify-cli deploy --prod).
+[build]
+  publish = "dist"
+  command = "npm run build"
+
+# hashed bundles never change: cache them for a year
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

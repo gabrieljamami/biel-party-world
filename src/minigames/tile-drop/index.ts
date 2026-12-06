@@ -5,22 +5,25 @@ import { createTileDrop, stepTileDrop, tileDropResult, tileCenter, tdHalf, floor
 import { tileDropCpu } from './cpu';
 import { frameArena, BodyView, grabSounds } from '../kit/Arena';
 import { isHeld } from '../kit/grab';
-import { InstancedProp } from '../../assets/InstancedProp';
-import { MANIFEST } from '../../assets/manifest.gen';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Bursts } from '../kit/Fx';
 import { skillSimulate } from '../../sim/headless';
 
 const teamFormat = (ctx: MinigameContext) => (ctx.format === '2v2' || ctx.format === '1v3' ? ctx.teams : null);
 
-/** each floor has its own tint so you can tell them apart */
-const FLOOR_TINT = ['#ffffff', '#ffe7a0', '#ffc6d8', '#bfe0ff', '#d9c8ff'].map((c) => new THREE.Color(c));
-const HOT = new THREE.Color('#ff5a46');
+/** each floor has its own strong colour so you can tell at a glance which one you're on (no reds: red = falling) */
+const FLOOR_TINT = ['#ffd23f', '#7ed957', '#35d0e0', '#4f7cff', '#b065ff'].map((c) => new THREE.Color(c));
+const HOT = new THREE.Color('#ff3b2f');
+/** camera pitch: low enough to read the floor you're on and see part of the floors below */
+const PITCH = 30;
 const TILE_THICK = 0.8;
 
 class TileDrop {
   readonly s: TileDropState;
   private root = new THREE.Group();
-  private floors: InstancedProp[] = [];
+  private floors: THREE.InstancedMesh[] = [];
+  private tileGeo = new RoundedBoxGeometry(TD.tile, TILE_THICK, TD.tile, 2, 0.14);
+  private tileMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
   private bursts: Bursts;
   private views: BodyView[];
   private started = false;
@@ -29,7 +32,7 @@ class TileDrop {
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
   private p = new THREE.Vector3();
-  private sc = new THREE.Vector3();
+  private sc = new THREE.Vector3(1, 1, 1);
   private col = new THREE.Color();
   /** floor the camera shows, and its smoothed height */
   private focus = 0;
@@ -43,20 +46,21 @@ class TileDrop {
       players.map((p) => p.slot),
       teamFormat(ctx),
     );
-    const b = MANIFEST.Cube_Grass_Single.bounds;
-    const w = b.max[0] - b.min[0];
-    this.sc.set(TD.tile / w, TILE_THICK / (b.max[1] - b.min[1]), TD.tile / w);
+    void assets;
     for (let k = 0; k < TD.floors; k++) {
-      // one instance per tile so each can shake and fall on its own
-      const prop = new InstancedProp(assets, 'Cube_Grass_Single', this.s.n * this.s.n, { scale: 1, pivot: 'center' });
-      this.root.add(prop.group);
-      this.floors.push(prop);
+      // one instance per tile so each can shake and fall on its own; the instance colour is the floor colour
+      const mesh = new THREE.InstancedMesh(this.tileGeo, this.tileMat, this.s.n * this.s.n);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.setColorAt(0, this.col.set('#ffffff'));
+      this.root.add(mesh);
+      this.floors.push(mesh);
     }
     this.bursts = new Bursts(this.root, '#c98b4a');
     this.views = players.map((p) => new BodyView(p));
     this.s.bodies.forEach((b, i) => this.views[i]!.snap(b));
     const h = tdHalf(this.s);
-    frameArena(camera, h, h + 0.6, 58, new THREE.Vector3(0, 0, 0.6));
+    frameArena(camera, h, h + 0.6, PITCH, new THREE.Vector3(0, 0, 0.6));
     this.camOffset.copy(camera.position);
     ctx.setTimer(-1);
     this.scores();
@@ -93,7 +97,7 @@ class TileDrop {
     this.s.floors.forEach((tiles, k) => {
       const prop = this.floors[k]!;
       // floors above the one on screen would block the view
-      prop.group.visible = k >= this.focus;
+      prop.visible = k >= this.focus;
       let n = 0;
       tiles.forEach((tile, i) => {
         const c = tileCenter(this.s, k, i);
@@ -125,9 +129,9 @@ class TileDrop {
         prop.setColorAt(n, this.col);
         n++;
       });
-      prop.setCount(n);
-      prop.commit();
-      prop.commitColors();
+      prop.count = n;
+      prop.instanceMatrix.needsUpdate = true;
+      if (prop.instanceColor) prop.instanceColor.needsUpdate = true;
     });
   }
 
@@ -188,6 +192,8 @@ class TileDrop {
   }
   dispose(): void {
     this.floors.forEach((f) => f.dispose());
+    this.tileGeo.dispose();
+    this.tileMat.dispose();
     this.bursts.dispose();
     this.root.removeFromParent();
   }
@@ -198,11 +204,11 @@ export const tileDrop: MinigameDef = {
   title: 'Chão Desabando',
   formats: ['ffa', '2v2', '1v3'],
   instructions:
-    'São 5 andares de blocos soltos: pule de bloco em bloco! Cada bloco que você toca cai 2 segundos depois. Caiu? Você pousa no andar de baixo e pode se mover no ar até um bloco. Quem cair do último andar está fora. O último de pé vence!',
+    'São 5 andares de blocos soltos, cada andar de uma cor: pule de bloco em bloco! Cada bloco que você toca cai 1 segundo depois. Caiu? Você pousa no andar de baixo e pode se mover no ar até um bloco. Quem cair do último andar está fora. O último de pé vence!',
   controls: { move: 'correr (e se mover no ar)', a: 'pular', c: 'agarrar / arremessar' },
   durationSec: 60,
   edgeArrows: true,
-  assets: ['Cube_Grass_Single'],
+  assets: [],
   create: (ctx) => new TileDrop(ctx),
   cpuPolicy: (view, slot, d, rng) => tileDropCpu(view as TileDropState, slot, d, rng),
   simulate: skillSimulate,

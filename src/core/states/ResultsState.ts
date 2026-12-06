@@ -123,6 +123,8 @@ export class ResultsState implements GameStateNode {
       (window as unknown as { __autoplayDone?: boolean }).__autoplayDone = true;
       return;
     }
+    // online guest: the host's menu is mirrored (and decides what happens next)
+    if (this.session.setup.follower) return;
     openMenu({
       slot: -1,
       title: '',

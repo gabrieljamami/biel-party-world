@@ -10,16 +10,17 @@ import { AssetRegistry, type AssetInstance } from '../../assets/AssetRegistry';
 import { Bursts } from '../kit/Fx';
 
 const CLIP = 0.542;
+const PLATE = '#7d8a9c';
 
 class SpikeFloor {
   readonly s: SpikeState;
   private root = new THREE.Group();
   private floor: ReturnType<typeof buildFloor>;
-  private traps: { inst: AssetInstance; mixer: THREE.AnimationMixer; action: THREE.AnimationAction }[] = [];
+  private traps: { inst: AssetInstance; mixer: THREE.AnimationMixer; action: THREE.AnimationAction; plate: THREE.MeshStandardMaterial }[] = [];
   private warn: THREE.InstancedMesh;
-  private plateMat = new THREE.MeshStandardMaterial({ color: '#7d8a9c', roughness: 0.8 });
-  private warnMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, depthWrite: false });
-  private warnGeo = new THREE.PlaneGeometry(1.9, 1.9).rotateX(-Math.PI / 2);
+  /** a warning covers the whole 2×2 square (not just the plate in its middle) */
+  private warnMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false });
+  private warnGeo = new THREE.PlaneGeometry(SF.tile * 0.99, SF.tile * 0.99).rotateX(-Math.PI / 2);
   private views: BodyView[];
   private bursts: Bursts;
   private started = false;
@@ -39,9 +40,13 @@ class SpikeFloor {
       const inst = assets.instance('Hazard_SpikeTrap', { scale: 0.98, castShadow: false });
       const c = tileCenter(i);
       inst.position.set(c.x, -0.06, c.z);
+      // own plate material per tile: it turns red while that tile is about to fire
+      const plate = new THREE.MeshStandardMaterial({ color: PLATE, roughness: 0.8 });
       inst.traverse((o) => {
         const mesh = o as THREE.Mesh;
-        if (mesh.isMesh && (mesh.material as THREE.Material).name === 'Red') mesh.material = this.plateMat;
+        if (!mesh.isMesh) return;
+        if (Array.isArray(mesh.material)) mesh.material = mesh.material.map((m) => (m.name === 'Red' ? plate : m));
+        else if (mesh.material.name === 'Red') mesh.material = plate;
       });
       this.root.add(inst);
       const mixer = new THREE.AnimationMixer(inst);
@@ -50,7 +55,7 @@ class SpikeFloor {
       action.paused = true;
       action.time = 0;
       mixer.update(0);
-      this.traps.push({ inst, mixer, action });
+      this.traps.push({ inst, mixer, action, plate });
     }
     this.warn = new THREE.InstancedMesh(this.warnGeo, this.warnMat, SF.n * SF.n);
     this.warn.frustumCulled = false;
@@ -108,10 +113,24 @@ class SpikeFloor {
         if (tile.t === SF.activeTicks - 1) fired = true;
       } else tr.action.time = 0;
       tr.mixer.update(0);
+      // warning: the whole square goes solid red, pulsing faster as the spikes get close
       const show = tile.phase === 1;
-      this.m.makeScale(show ? 1 : 0.0001, 1, show ? 1 : 0.0001).setPosition(c.x, 0.08, c.z);
+      this.m.makeScale(show ? 1 : 0.0001, 1, show ? 1 : 0.0001).setPosition(c.x, 0.12, c.z);
       this.warn.setMatrixAt(i, this.m);
-      if (show) this.warn.setColorAt(i, this.col.set(blink || tile.t > 30 ? '#ff2d20' : '#ffd166'));
+      if (show) {
+        const late = tile.t <= 30;
+        const pulse = late ? (blink ? 1 : 0.55) : 0.8 + 0.2 * Math.sin(this.t * 9);
+        this.warn.setColorAt(i, this.col.set('#ff1a10').multiplyScalar(pulse));
+        tr.plate.color.set('#ff1a10');
+        tr.plate.emissive.set('#ff1a10');
+        tr.plate.emissiveIntensity = 0.35 + 0.45 * pulse;
+      } else if (tile.phase === 2) {
+        tr.plate.color.set('#b3261e');
+        tr.plate.emissiveIntensity = 0.15;
+      } else {
+        tr.plate.color.set(PLATE);
+        tr.plate.emissiveIntensity = 0;
+      }
     });
     if (fired) this.ctx.audio.play('dieHit', { volume: 0.5 });
     this.warn.instanceMatrix.needsUpdate = true;
@@ -148,7 +167,7 @@ class SpikeFloor {
     this.warn.dispose();
     this.warnGeo.dispose();
     this.warnMat.dispose();
-    this.plateMat.dispose();
+    this.traps.forEach((t) => t.plate.dispose());
     this.bursts.dispose();
     this.root.removeFromParent();
   }
@@ -158,7 +177,7 @@ export const spikeFloorFrenzy: MinigameDef = {
   id: 'spike-floor-frenzy',
   title: 'Chão de Espinhos',
   formats: ['ffa'],
-  instructions: 'Os ladrilhos piscam em vermelho e os espinhos sobem. Saia de cima, ou pule no último segundo. O último de pé vence!',
+  instructions: 'Os quadrados ficam vermelhos e os espinhos sobem. Saia de cima, ou pule no último segundo. O último de pé vence!',
   controls: { move: 'correr', a: 'pular', c: 'agarrar' },
   durationSec: 50,
   assets: [...ARENA_TILES_TALL, 'Hazard_SpikeTrap'],
